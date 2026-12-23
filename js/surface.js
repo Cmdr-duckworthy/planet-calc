@@ -3,6 +3,7 @@
 import * as THREE from '../vendor/three.module.min.js'
 import { rng, toon, mix } from './planet.js'
 import { sfx } from './sound.js'
+import { goals } from './goals.js'
 
 const PITCH = 0.25, SLAB = 0.088, WALK = 0.078, LANE = 0.017 // block spacing, half a block, footpath, how far a car keeps to its side
 const GRAVITY = 0.7, TAU = Math.PI * 2
@@ -60,7 +61,8 @@ const [windows, lights] = [0, 1].map(lit => {
 const plain = toon(), slabMat = toon({ vertexColors: false }), wallMat = toon({ vertexColors: false, map: windows, emissiveMap: lights, emissive: '#ffffff', emissiveIntensity: 0.45 })
 const roadMat = toon({ vertexColors: false, color: '#51616b', polygonOffset: true, polygonOffsetFactor: -1 })
 
-const up = new THREE.Vector3(), fwd = new THREE.Vector3(), side = new THREE.Vector3(), v1 = new THREE.Vector3(), m1 = new THREE.Matrix4(), m2 = new THREE.Matrix4(), q1 = new THREE.Quaternion(), ONE = new THREE.Vector3(1, 1, 1), tint = new THREE.Color()
+const burnMat = new THREE.MeshBasicMaterial({ color: '#2a2424', polygonOffset: true, polygonOffsetFactor: -2 }), puffMat = new THREE.MeshBasicMaterial()
+const up = new THREE.Vector3(), fwd = new THREE.Vector3(), side = new THREE.Vector3(), v1 = new THREE.Vector3(), m1 = new THREE.Matrix4(), m2 = new THREE.Matrix4(), q1 = new THREE.Quaternion(), ONE = new THREE.Vector3(1, 1, 1), NONE = new THREE.Vector3(), tint = new THREE.Color()
 
 class City {
   constructor(planet, info, few) {
@@ -77,7 +79,7 @@ class City {
       const small = far > 0.55 || random() < 0.2, cells = small ? [[-1, -1], [1, -1], [-1, 1], [1, 1]] : random() < 0.5 ? [[0, 0]] : random() < 0.5 ? [[-1, 0], [1, 0]] : [[0, -1], [0, 1]]
       for (const [a, b] of cells) {
         const w = a || small ? 0.05 : 0.115, d = b || small ? 0.05 : 0.115, tall = small ? 0.045 + random() * 0.06 : 0.12 + random() ** 2 * 0.5 * (1.15 - far)
-        this.walls.push({ x: x + a * 0.032, z: z + b * 0.032, w, d, h: tall, now: 1, small, wall: pick(COLORS.buildings), roof: small ? pick(COLORS.roofs) : '#8a9a9a' })
+        this.walls.push({ x: x + a * 0.032, z: z + b * 0.032, w, d, h: tall, now: 1, rank: far * 0.8 + random() * 0.2, small, wall: pick(COLORS.buildings), roof: small ? pick(COLORS.roofs) : '#8a9a9a' })
       }
     }
     for (let t = 0; t < 70; t++) { const a = random() * TAU, r = info.size * (1.06 + random() * 0.5); trees.push([Math.cos(a) * r, Math.sin(a) * r]) }
@@ -96,7 +98,9 @@ class City {
     const houses = this.walls.filter(b => b.small), towers = this.walls.filter(b => !b.small)
     this.wallMesh = this.many(BLOCK, wallMat, this.walls.length); this.gables = this.many(ROOF, slabMat, houses.length); this.caps = this.many(BLOCK, slabMat, towers.length)
     houses.forEach((b, i) => { b.i = i; b.top = this.gables }); towers.forEach((b, i) => { b.i = i; b.top = this.caps })
-    this.walls.forEach((b, i) => { b.k = i; this.wallMesh.setColorAt(i, tint.set(b.wall)); b.top.setColorAt(b.i, tint.set(b.roof)); this.raise(b) })
+    this.walls.forEach((b, i) => { b.k = i; this.wallMesh.setColorAt(i, tint.set(b.wall)); b.top.setColorAt(b.i, tint.set(b.roof)) })
+    this.burns = []; for (const s of planet.body.scars) this.hit(s)
+    for (const b of this.walls) { b.now = this.wanted(b); this.raise(b) }
 
     this.actors = []; this.crowds = {}
     const scale = info.size, count = { people: (few ? 70 : 150) * scale, cars: (few ? 26 : 48) * scale, planes: few ? 5 : 8 }
@@ -128,15 +132,28 @@ class City {
   roof(x, z) { for (const b of this.walls) if (Math.abs(x - b.x) < b.w / 2 && Math.abs(z - b.z) < b.d / 2) return b.h * b.now; return 0 }
   raise(b) {
     const h = b.h * b.now; this.matrix(b.x, b.z, 0.004, 0, m2)
-    this.wallMesh.setMatrixAt(b.k, m1.copy(m2).scale(v1.set(b.w, h, b.d))); this.matrix(b.x, b.z, 0.004 + h, 0, m2)
-    b.top.setMatrixAt(b.i, m2.scale(b.small ? v1.set(b.w * 1.05, 0.03 * b.now, b.d * 1.05) : v1.set(b.w * 0.6, 0.018, b.d * 0.6)))
+    this.wallMesh.setMatrixAt(b.k, m1.copy(m2).scale(v1.set(b.w, Math.max(h, 1e-4), b.d))); this.matrix(b.x, b.z, 0.004 + h, 0, m2)
+    b.top.setMatrixAt(b.i, m2.scale(b.small ? v1.set(b.w * 1.05, 0.03 * b.now, b.d * 1.05) : v1.set(b.w * 0.6, 0.018 * Math.min(1, b.now * 4), b.d * 0.6)))
     this.wallMesh.instanceMatrix.needsUpdate = b.top.instanceMatrix.needsUpdate = true
   }
+  // How much of a building should stand: rubble when hit, nothing where too few people are left to live in it
+  wanted(b) { return b.broken ? 0.1 : b.rank > this.planet.body.life ? 0 : 1 }
+  // Wreck whatever a scar [x, y, z, radius] covers. Returns the buildings it brought down
+  hit(s) {
+    const at = v1.set(s[0], s[1], s[2]); if (at.angleTo(this.info.c) * this.R > this.info.size * 1.3 + s[3]) return []
+    const [x, z] = this.flat(at.multiplyScalar(this.R)), r = s[3], down = this.walls.filter(b => !b.broken && Math.hypot(b.x - x, b.z - z) < r + 0.02)
+    for (const b of down) { b.broken = true; this.wallMesh.setColorAt(b.k, tint.set('#4b4340')) }
+    if (down.length) this.wallMesh.instanceColor.needsUpdate = true
+    const g = new THREE.CircleGeometry(Math.min(r, this.info.size * 1.2), 18), p = g.attributes.position // a burnt patch over road and pavement
+    for (let i = 0; i < p.count; i++) { const k = i ? 0.82 + 0.18 * Math.sin(i * 5.1) : 1; this.spot(x + p.getX(i) * k, z - p.getY(i) * k, 0.0066, v1); p.setXYZ(i, v1.x, v1.y, v1.z) }
+    const m = new THREE.Mesh(g, burnMat); this.group.add(m); this.burns.push(m); if (this.burns.length > 50) { const old = this.burns.shift(); old.removeFromParent(); old.geometry.dispose() }
+    return down
+  }
   // Buildings between the camera and what it looks at sink out of the way
-  duck(cam, look, dt) {
+  duck(cam, look, dt, on) {
     const [ax, az] = this.flat(cam), [bx, bz] = this.flat(look), dx = bx - ax, dz = bz - az, l = dx * dx + dz * dz || 1, high = cam.length() - this.R - this.info.h
     for (const b of this.walls) {
-      const t = Math.min(1, Math.max(0, ((b.x - ax) * dx + (b.z - az) * dz) / l)), d = Math.hypot(ax + dx * t - b.x, az + dz * t - b.z), want = d < 0.1 && b.h > high * (1 - t) - 0.02 ? 0.12 : 1
+      const t = Math.min(1, Math.max(0, ((b.x - ax) * dx + (b.z - az) * dz) / l)), d = Math.hypot(ax + dx * t - b.x, az + dz * t - b.z), full = this.wanted(b), want = on && full === 1 && d < 0.1 && b.h > high * (1 - t) - 0.02 ? 0.12 : full
       if (Math.abs(b.now - want) < 0.005) continue
       b.now += (want - b.now) * Math.min(1, dt * 7); this.raise(b)
     }
@@ -156,15 +173,18 @@ class City {
     const w = s * a.dir / a.r; return [Math.cos(w) * a.r, Math.sin(w) * a.r, a.alt + Math.sin(a.t * 0.4) * 0.03, a.dir > 0 ? -w : Math.PI - w]
   }
   update(dt, now) {
+    const alive = this.planet.body.life * this.walls.filter(b => !b.broken).length / (this.walls.length || 1)
     for (const a of this.actors) {
-      if (a.mode === 'path') {
+      a.gone = a.mode === 'path' && a.i >= this.crowds[a.kind].count * alive
+      if (a.gone) a.t += dt
+      else if (a.mode === 'path') {
         a.t += dt; const [x, z, h, turn] = this.route(a); this.basis(x, z, turn, m1)
         if (a.kind === 'planes') m1.multiply(m2.makeRotationZ(a.dir * 0.35))
         a.q.setFromRotationMatrix(m1); this.spot(x, z, h, a.p).add(this.origin)
       } else if (a.mode === 'thrown') this.fly(a, dt)
       else if (a.mode === 'home') this.goHome(a, dt)
-      else if (a.kind !== 'cars') { a.q.multiply(q1.setFromAxisAngle(fwd.set(0, 0, 1), Math.sin(now * 14 + a.i) * dt * 3)) } // held: a little wriggle
-      this.crowds[a.kind].setMatrixAt(a.i, m1.compose(v1.copy(a.p).sub(this.origin), a.q, ONE))
+      else if (a.mode === 'held' && a.kind !== 'cars') { a.q.multiply(q1.setFromAxisAngle(fwd.set(0, 0, 1), Math.sin(now * 14 + a.i) * dt * 3)) } // held: a little wriggle
+      this.crowds[a.kind].setMatrixAt(a.i, m1.compose(v1.copy(a.p).sub(this.origin), a.q, a.gone ? NONE : ONE))
     }
     for (const m of Object.values(this.crowds)) m.instanceMatrix.needsUpdate = true
   }
@@ -172,13 +192,13 @@ class City {
     const g = this.planet.ground, r = a.p.length(); up.copy(a.p).divideScalar(r)
     a.v.addScaledVector(up, -GRAVITY * dt * Math.min(1, (this.R / r) ** 2)); a.p.addScaledVector(a.v, dt)
     const spin = a.turn.length(); if (spin > 0.01) a.q.premultiply(q1.setFromAxisAngle(v1.copy(a.turn).divideScalar(spin), spin * dt))
-    if (r > this.R * 4) { a.mode = 'path'; return } // gone into space, so a new one takes its place
+    if (r > this.R * 4) { a.mode = 'path'; if (a.byHand) goals.reach('escape'); return } // gone into space, so a new one takes its place
     const [x, z] = this.flat(a.p), inside = Math.hypot(x, z) < this.info.size, floor = this.R + (inside ? this.info.h + 0.005 + this.roof(x, z) : g.height(up))
     if (a.p.length() > floor) return
     a.p.setLength(floor); const down = a.v.dot(up)
     if (down < -0.12) sfx.thud(Math.min(1, -down))
     a.v.addScaledVector(up, -down * 1.4).multiplyScalar(0.6); a.turn.multiplyScalar(0.55)
-    if (a.v.length() < 0.09) { a.v.set(0, 0, 0); a.turn.set(0, 0, 0); a.rest += dt; if (a.rest > 0.9) { a.rest = 0; a.mode = 'home' } }
+    if (a.v.length() < 0.09) { a.v.set(0, 0, 0); a.turn.set(0, 0, 0); a.rest += dt; if (a.rest > 0.9) { a.rest = 0; a.mode = 'home'; if (a.byHand && inside && a.kind === 'people' && this.roof(x, z) > 0.04) goals.reach('roof') } }
   }
   // Get up and walk, drive or fly back to where the route goes on
   goHome(a, dt) {
@@ -190,28 +210,87 @@ class City {
     this.spot(nx, nz, mix(alt, want, Math.min(1, dt * (a.kind === 'planes' ? 1 : 6))), a.p).add(this.origin)
     if (d < 0.01 && Math.abs(alt - want) < 0.03) a.mode = 'path'
   }
-  dispose() { this.group.traverse(o => { if (o.isInstancedMesh) o.dispose() }); this.road.geometry.dispose(); this.group.removeFromParent() }
+  dispose() { this.group.traverse(o => { if (o.isInstancedMesh) o.dispose() }); this.road.geometry.dispose(); for (const m of this.burns) m.geometry.dispose(); this.group.removeFromParent() }
 }
 
 export class Surface {
-  constructor(planet, few) { this.planet = planet; this.few = few; this.cities = new Map(); this.held = null }
+  constructor(planet, few) { this.planet = planet; this.few = few; this.cities = new Map(); this.held = this.driving = null
+    this.puffs = []; this.fires = []; this.smoke = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), puffMat, 160); this.smoke.frustumCulled = false; this.smoke.setColorAt(0, tint); planet.group.add(this.smoke)
+  }
+  // Something hit the ground: s is a scar [x, y, z, radius]
+  blast(s) {
+    const at = new THREE.Vector3(s[0], s[1], s[2]), r = s[3]; at.setLength(this.planet.ground.R + this.planet.ground.height(at)); const n = at.clone().normalize()
+    for (const c of this.cities.values()) {
+      for (const b of c.hit(s).slice(0, 8)) if (this.fires.length < 24) this.fires.push({ p: c.spot(b.x, b.z, 0.03, new THREE.Vector3()).add(c.origin), n, t: 9 + Math.random() * 6 })
+      for (const a of c.actors) {
+        const d = a.p.distanceTo(at); if (d > r * 2.2 || a.gone || a.mode === 'held') continue
+        if (this.driving === a) this.driving = null
+        const k = 1 - d / (r * 2.2); a.mode = 'thrown'; a.byHand = false; a.rest = 0; a.v.copy(a.p).sub(at).normalize().multiplyScalar(0.15 + 0.7 * k).addScaledVector(n, 0.2 + 0.7 * k); a.turn.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(12)
+      }
+    }
+    for (let i = 0; i < Math.min(70, 8 + r * 110); i++) this.puff(at, n, 0.012 + r * 0.09, 0.4 + r * 1.6)
+  }
+  puff(at, n, size, speed) {
+    if (this.puffs.length >= 160) this.puffs.shift()
+    const r = () => Math.random() - 0.5; this.puffs.push({ p: at.clone(), v: n.clone().multiplyScalar(speed * (0.2 + Math.random() * 0.5)).add(v1.set(r(), r(), r()).multiplyScalar(speed)), size: size * (0.5 + Math.random()), t: 0, long: 1 + Math.random() * 1.4 })
+  }
+  burn(dt) {
+    for (const f of this.fires) { f.t -= dt; if (Math.random() < dt * 5) this.puff(f.p, f.n, 0.022, 0.09) }
+    this.fires = this.fires.filter(f => f.t > 0); this.puffs = this.puffs.filter(p => (p.t += dt) < p.long)
+    this.puffs.forEach((p, i) => {
+      p.p.addScaledVector(p.v, dt); p.v.multiplyScalar(Math.exp(-dt * 1.6)); const k = p.t / p.long
+      this.smoke.setMatrixAt(i, m1.compose(p.p, q1.identity(), v1.setScalar(p.size * (0.5 + k) * Math.min(1, (1 - k) * 3)))); this.smoke.setColorAt(i, tint.set(k < 0.15 ? '#fff0b8' : k < 0.35 ? '#ff9d4d' : k < 0.55 ? '#c2503a' : '#4d5055'))
+    })
+    this.smoke.count = this.puffs.length; this.smoke.visible = this.smoke.count > 0; this.smoke.instanceMatrix.needsUpdate = this.smoke.instanceColor.needsUpdate = true
+  }
+
+  // ---------- walking, driving and flying ----------
+  drive(a) {
+    this.driving = a; a.mode = 'driven'; a.speed = 0; a.far = 0; a.f = new THREE.Vector3(0, 0, 1).applyQuaternion(a.q)
+    up.copy(a.p).normalize(); a.f.addScaledVector(up, -a.f.dot(up)).normalize(); if (a.kind === 'planes') a.speed = 0.45
+  }
+  stop() { if (this.driving) this.driving.mode = 'home'; this.driving = null }
+  // input: turn, go and climb, each from -1 to 1. Returns 'crash' when a plane flies into a building
+  steer(input, dt) {
+    const a = this.driving, ground = this.planet.ground, plane = a.kind === 'planes'; if (!dt) return
+    const top = a.kind === 'people' ? input.go * 0.13 : plane ? 0.5 + input.go * 0.32 : input.go * (input.go > 0 ? 0.6 : 0.25)
+    a.speed += (top - a.speed) * Math.min(1, dt * (a.kind === 'people' ? 10 : 2.2))
+    const rate = a.kind === 'people' ? 2.8 : plane ? 1.5 : 2.6 * Math.max(-1, Math.min(1, a.speed / 0.15)), r = a.p.length(); up.copy(a.p).divideScalar(r)
+    a.f.applyAxisAngle(up, -input.turn * rate * dt)
+    const p = a.p.clone().addScaledVector(a.f, a.speed * dt).normalize(); let floor = ground.R + ground.height(p), wall = null, town = false
+    for (const c of this.cities.values()) {
+      const [x, z] = c.flat(v1.copy(p).multiplyScalar(c.R)); if (Math.hypot(x, z) > c.info.size) continue
+      town = true; floor = ground.R + c.info.h + 0.0045; wall = c.walls.find(b => !b.broken && b.rank <= this.planet.body.life && Math.abs(x - b.x) < b.w / 2 + 0.006 && Math.abs(z - b.z) < b.d / 2 + 0.006)
+      const [ox, oz] = c.flat(a.p); if (wall && !plane && Math.abs(ox - wall.x) < wall.w / 2 && Math.abs(oz - wall.z) < wall.d / 2) wall = null // started inside, let it out
+    }
+    if (plane) {
+      const high = Math.min(ground.R + 2.2, Math.max(floor + 0.07, r + input.climb * 0.35 * dt)); a.p.copy(p).multiplyScalar(high); a.far += a.speed * dt / high
+      if (a.far > TAU) goals.reach('lap')
+      if (wall && high - floor < wall.h) { this.driving = null; a.mode = 'thrown'; a.v.copy(a.f).multiplyScalar(-0.2).addScaledVector(up, 0.4); a.turn.set(5, 3, 8); return 'crash' }
+    } else if (wall || !town && ground.height(p) <= ground.amp * 0.015) { if (Math.abs(a.speed) > 0.2) sfx.thud(0.8); a.speed *= -0.25; return }
+    else { a.t += dt; a.p.copy(p).multiplyScalar(floor + (a.kind === 'people' ? Math.abs(Math.sin(a.t * 12)) * 0.003 * Math.min(1, Math.abs(a.speed) * 12) : 0)) }
+    up.copy(p); a.f.addScaledVector(up, -a.f.dot(up)).normalize(); side.crossVectors(up, a.f)
+    a.lean = (a.lean ?? 0) + (input.turn * (plane ? 0.6 : 0) - (a.lean ?? 0)) * Math.min(1, dt * 5)
+    a.q.setFromRotationMatrix(m1.makeBasis(side, up, a.f)); if (plane) a.q.multiply(q1.setFromAxisAngle(v1.set(0, 0, 1), a.lean)).multiply(q1.setFromAxisAngle(v1.set(1, 0, 0), -input.climb * 0.25))
+  }
   // cam and look are in the planet's own turning coordinates
-  update(cam, look, dt, realDt, now) {
+  update(cam, look, dt, realDt, now, down) {
     for (const c of this.planet.ground.cities) {
       const d = cam.distanceTo(v1.copy(c.c).multiplyScalar(this.planet.r0)), has = this.cities.get(c), reach = 2.6 + c.size
       if (!has && d < reach) this.cities.set(c, new City(this.planet, c, this.few))
-      else if (has && d > reach * 1.35 && this.held?.city !== has) { has.dispose(); this.cities.delete(c) }
+      else if (has && d > reach * 1.35 && this.held?.city !== has && this.driving?.city !== has) { has.dispose(); this.cities.delete(c) }
     }
-    for (const c of this.cities.values()) { c.update(dt, now); if (realDt) c.duck(cam, look, realDt) }
+    for (const c of this.cities.values()) { c.update(dt, now); c.duck(cam, look, realDt, down) }
+    this.burn(dt)
   }
-  *actors() { for (const c of this.cities.values()) yield* c.actors }
+  *actors() { for (const c of this.cities.values()) for (const a of c.actors) if (!a.gone) yield a }
   get count() { let n = 0; for (const c of this.cities.values()) n += c.actors.length; return n }
   grab(a) { this.held = a; a.mode = 'held'; a.v.set(0, 0, 0); a.rest = 0 }
   drop(velocity) {
     const a = this.held; this.held = null; if (!a) return
-    a.mode = 'thrown'; a.v.copy(velocity); const s = a.v.length(); if (s > 2.4) a.v.multiplyScalar(2.4 / s)
+    a.mode = 'thrown'; a.byHand = true; a.v.copy(velocity); const s = a.v.length(); if (s > 2.4) a.v.multiplyScalar(2.4 / s)
     a.turn.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(Math.min(14, a.v.length() * 14))
   }
-  dispose() { for (const c of this.cities.values()) c.dispose(); this.cities.clear(); this.held = null }
+  dispose() { for (const c of this.cities.values()) c.dispose(); this.cities.clear(); this.held = this.driving = null; this.smoke.removeFromParent(); this.smoke.dispose() }
 }
 export const sizeOf = a => KIND[a.kind].size

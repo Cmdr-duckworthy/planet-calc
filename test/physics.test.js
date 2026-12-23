@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { makeWorld, makeBody, step, starterSystem, rocheLimit, circularVelocity, save, load } from '../js/physics.js'
+import { makeWorld, makeBody, step, starterSystem, rocheLimit, circularVelocity, save, load, cut } from '../js/physics.js'
 
 const run = (w, s) => { for (let i = 0; i < s * 60; i++) step(w) }
 const mass = w => [...w.bodies, ...w.debris].reduce((t, b) => t + b.mass, 0)
@@ -47,4 +47,19 @@ test('a saved system comes back the same, and broken saves are refused', () => {
   assert.equal(new Set([...w.bodies, ...again.bodies].map(b => b.id)).size, 16)
   for (const bad of [null, '', '{}', '{"v":1,"bodies":[{}]}', text.replace(/"mass":[^,]+/, '"mass":null'), text.replace('"star"', '"toString"')]) assert.equal(load(again, bad), false)
   assert.equal(again.bodies.length, 8)
+})
+
+test('a black hole tears up and swallows what comes near, and keeps its size', () => {
+  const w = makeWorld(), hole = makeBody({ type: 'hole', mass: 5000, radius: 2.5 }); w.bodies.push(hole, makeBody({ radius: 3.6, x: 36 })); run(w, 30)
+  assert.ok(kinds(w).includes('torn')); assert.ok(w.bodies.includes(hole)); assert.ok(hole.radius < 3)
+})
+
+test('cities live where they are comfortable and die out where they are not', () => {
+  const at = (x, s) => { const w = makeWorld(); w.bodies.push(makeBody({ type: 'star', mass: 12000 })); const b = makeBody({ radius: 3, ...circularVelocity(w, { x, y: 0, z: 0 }), x }); w.bodies.push(b); run(w, s); return [b, w] }
+  const [good] = at(265, 60); assert.equal(good.life, 1)
+  for (const x of [80, 900]) { const [b, w] = at(x, 60); assert.equal(b.life, 0); assert.ok(kinds(w).includes('died')) }
+})
+
+test('the laser cuts a planet into pieces without losing mass', () => {
+  const w = makeWorld(), b = makeBody({ radius: 3 }); w.bodies.push(b); const m = mass(w); cut(w, b); assert.ok(b.dead); assert.equal(w.bodies.length, 3); near(mass(w), m, 1e-6 * m)
 })
