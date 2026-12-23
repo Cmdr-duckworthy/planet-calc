@@ -1,8 +1,9 @@
 // The game itself: picture, camera, input and menus.
 import * as THREE from '../vendor/three.module.min.js'
-import { TYPES, DT, makeWorld, makeBody, step, starterSystem, circularVelocity, dominant, predict, radiusFor } from './physics.js'
+import { TYPES, DT, makeWorld, makeBody, step, starterSystem, circularVelocity, dominant, predict, save, load } from './physics.js'
 import { PlanetView, airColor, smooth, mix, rng } from './planet.js'
 import { Surface, sizeOf } from './surface.js'
+import { sfx, store, isMuted, setMuted } from './sound.js'
 
 const $ = id => document.getElementById(id), canvas = $('view')
 const phone = matchMedia('(pointer: coarse)').matches
@@ -163,6 +164,7 @@ function carry(dt) {
 function letGo() {
   if (!surface?.held) { hold.id = null; canvas.classList.remove('hold'); return }
   hold.v.addScaledVector(a1.copy(surface.held.p).normalize(), hold.v.length() * 0.35) // throws arc upwards
+  if (hold.v.length() > 0.3) sfx.toss(Math.min(1, hold.v.length() / 2))
   surface.drop(hold.v); hold.id = null; canvas.classList.remove('hold')
 }
 
@@ -185,7 +187,7 @@ function drawAim() {
 }
 function launch() {
   if (world.bodies.length >= 60) toast('That is as many planets as fit. Delete one first.')
-  else { const b = makeBody(draftBody()); world.bodies.push(b); syncViews(); toast(b.name + ' is on its way') }
+  else { const b = makeBody(draftBody()); world.bodies.push(b); syncViews(); sfx.launch(); toast(b.name + ' is on its way') }
   aim = null
 }
 
@@ -201,7 +203,7 @@ canvas.addEventListener('pointerdown', e => {
   if (e.button !== 0) return
   if (draft.on) { const s = onPlane(p.x, p.y); if (s) { aim = { start: s, end: s, moved: false, dirty: true }; document.body.classList.add('aiming') } return }
   const a = actorAt(p.x, p.y)
-  if (a) { cam.goal = null; surface.grab(a); hold.id = p.id; hold.x = p.x; hold.y = p.y; hold.v.set(0, 0, 0); tap = null; canvas.classList.add('hold') }
+  if (a) { cam.goal = null; surface.grab(a); sfx[a.kind](); hold.id = p.id; hold.x = p.x; hold.y = p.y; hold.v.set(0, 0, 0); tap = null; canvas.classList.add('hold') }
 })
 canvas.addEventListener('pointermove', e => {
   const p = pointers.get(e.pointerId); if (!p) return
@@ -226,6 +228,7 @@ addEventListener('keydown', e => {
   if (e.target.matches('input') || e.ctrlKey || e.metaKey || e.altKey) return
   if (e.code === 'Space') { if (e.target.matches('button:focus-visible')) return; e.preventDefault(); setSpeed(speed ? 0 : lastSpeed) }
   else if (e.code === 'KeyN') openMaker(!draft.on)
+  else if (e.code === 'KeyM') mute(!isMuted())
   else if (e.code === 'Escape') { if (aim) { aim = null; document.body.classList.remove('aiming') } else if (draft.on) openMaker(false); else if (down()) home() }
   else if (e.code === 'Delete' || e.code === 'Backspace') erase()
   else keys.add(e.code)
@@ -272,9 +275,21 @@ const tilted = new THREE.Vector3()
 function erase() { const b = cam.focus; if (!b || draft.on) return; b.dead = true; world.bodies.splice(world.bodies.indexOf(b), 1); toast(b.name + ' deleted'); refocus(b); syncViews() }
 function refocus(old, next) { if (world.bodies.length) focusOn(next ?? dominant(world, old) ?? biggest(), Math.max(cam.want, 60)); else { cam.focus = null; showInfo() } }
 $('new').onclick = () => openMaker(!draft.on); $('done').onclick = () => openMaker(false); $('visit').onclick = land; $('space').onclick = home; $('delete').onclick = erase
-function reset() { letGo(); openMaker(false); world.events.length = 0; for (const b of world.bodies) b.dead = true; starterSystem(world); syncViews(); for (let i = 0; i < 5400; i++) { step(world); mark() } // so the orbits are already drawn
-  cam.focus = null; cam.carry.set(0, 0, 0); cam.h = overview() * 1.5; cam.q.setFromRotationMatrix(m4.lookAt(a1.set(0.35, 0.62, 0.7), a2.set(0, 0, 0), Y)); cam.base = 20; home(); setSpeed(1) }
-$('reset').onclick = reset
+function reset(saved) {
+  letGo(); openMaker(false); world.events.length = 0; for (const b of world.bodies) b.dead = true
+  if (!(typeof saved === 'string' && load(world, saved))) { starterSystem(world); syncViews(); for (let i = 0; i < 5400; i++) { step(world); mark() } } // so the orbits are already drawn
+  syncViews(); cam.focus = null; cam.carry.set(0, 0, 0); cam.h = overview() * 1.5; cam.q.setFromRotationMatrix(m4.lookAt(a1.set(0.35, 0.62, 0.7), a2.set(0, 0, 0), Y)); cam.base = 20; home(); setSpeed(1) }
+let sure // Reset throws the saved system away, so it takes two presses
+const unsure = () => { clearTimeout(sure); sure = 0; $('reset').textContent = 'Reset'; $('reset').classList.remove('main') }
+$('reset').onclick = () => { if (sure) { unsure(); reset(); keep() } else { $('reset').textContent = 'Sure?'; $('reset').classList.add('main'); sure = setTimeout(unsure, 3000) } }
+function mute(on) { setMuted(on); $('sound').textContent = on ? 'Sound off' : 'Sound on'; $('sound').setAttribute('aria-pressed', !on) }
+$('sound').onclick = () => mute(!isMuted()); mute(isMuted())
+document.addEventListener('click', e => { if (e.target.closest('button')) sfx.click() })
+
+// The system is kept in this browser, every few seconds and when the page goes away
+const SAVE = 'planet-calc-system'
+function keep() { try { store?.setItem(SAVE, save(world)) } catch {} } // storage full or blocked: play on without saving
+setInterval(keep, 5000); addEventListener('pagehide', keep); document.addEventListener('visibilitychange', () => { if (document.hidden) keep() })
 function hint() {
   const t = phone
   return !world.bodies.length ? 'Empty space. Make a new planet or press Reset.'
@@ -288,6 +303,7 @@ const WORDS = { merge: e => `${e.small.name} crashed into ${e.big.name}`, shatte
 function events() {
   for (const e of world.events) {
     if (e.kind !== 'lost' && e.kind !== 'tide') flash(e)
+    if (e.kind !== 'lost') sfx[e.kind](Math.max(0.12, Math.min(0.8, 1 - a1.set(e.x, e.y, e.z).distanceTo(camera.position) / (cam.h * 2 + 150))) * (e.small.clan ? 0.4 : 1), e.size)
     if (!(e.small.clan && e.kind === 'merge')) toast(WORDS[e.kind](e))
   }
   world.events.length = 0
@@ -349,6 +365,6 @@ function frame(ms, forced) {
 }
 const a_white = new THREE.Color('#ffffff')
 const game = globalThis.game = { world, cam, views, frame, frames: 0, focusOn, land, get surface() { return surface }, get sharp() { return sharp }, actorOnScreen(a) { a1.copy(a.p).applyMatrix4(surface.planet.group.matrix).project(camera); return [(a1.x + 1) / 2 * W, (1 - a1.y) / 2 * H] } } // for tests and the curious
-pickType('terra'); reset()
+pickType('terra'); reset(store?.getItem(SAVE))
 renderer.setAnimationLoop(frame)
 game.stop = () => renderer.setAnimationLoop(null)

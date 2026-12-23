@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { makeWorld, makeBody, step, starterSystem, rocheLimit, circularVelocity } from '../js/physics.js'
+import { makeWorld, makeBody, step, starterSystem, rocheLimit, circularVelocity, save, load } from '../js/physics.js'
 
 const run = (w, s) => { for (let i = 0; i < s * 60; i++) step(w) }
 const mass = w => [...w.bodies, ...w.debris].reduce((t, b) => t + b.mass, 0)
@@ -39,4 +39,12 @@ test('a planet inside the Roche limit is torn apart', () => {
 test('debris never passes its cap', () => {
   const w = makeWorld(40); w.bodies.push(makeBody({ radius: 6, x: -20, vx: 20 }), makeBody({ radius: 6, x: 20, vx: -20 })); run(w, 3)
   assert.ok(w.debris.length <= 40)
+})
+
+test('a saved system comes back the same, and broken saves are refused', () => {
+  const w = makeWorld(), again = makeWorld(); starterSystem(w); run(w, 5); const text = save(w)
+  assert.ok(load(again, text)); assert.equal(save(again), text); run(again, 60); assert.equal(again.bodies.length, 8)
+  assert.equal(new Set([...w.bodies, ...again.bodies].map(b => b.id)).size, 16)
+  for (const bad of [null, '', '{}', '{"v":1,"bodies":[{}]}', text.replace(/"mass":[^,]+/, '"mass":null'), text.replace('"star"', '"toString"')]) assert.equal(load(again, bad), false)
+  assert.equal(again.bodies.length, 8)
 })
