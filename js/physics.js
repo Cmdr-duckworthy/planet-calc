@@ -203,6 +203,18 @@ export function step(w, h = DT) {
   w.time += h
 }
 
+// Saving. Debris is left out: it lasts a minute and a half at most.
+const KEPT = ['mass', 'radius', 'density', 'peak', 'x', 'y', 'z', 'vx', 'vy', 'vz', 'seed', 'heat', 'age', 'clan', 'r0']
+export const save = w => JSON.stringify({ v: 1, bodies: w.bodies.map(b => Object.fromEntries(['type', 'name', 'color', ...KEPT].map(k => [k, b[k]]))) })
+// Puts a saved system into the world. Returns false, and changes nothing, if the text is not one.
+export function load(w, text) {
+  let list; try { const o = JSON.parse(text); list = o?.v === 1 && o.bodies } catch { return false }
+  const good = b => b && Object.hasOwn(TYPES, b.type) && typeof b.name === 'string' && /^#[0-9a-f]{6}$/i.test(b.color) && KEPT.every(k => Number.isFinite(b[k]) || k === 'r0' && b[k] === undefined) && b.mass > 0 && b.radius > 0 && b.density > 0 && !(b.r0 <= 0)
+  if (!Array.isArray(list) || list.length > MAX_BODIES || !list.every(good)) return false
+  w.bodies = list.map(b => Object.assign(makeBody(b), Object.fromEntries(KEPT.map(k => [k, b[k]])))); w.debris = []; w.events.length = 0
+  return true
+}
+
 // The body whose pull matters most at a point
 export function dominant(w, p) {
   let best = null, most = 0

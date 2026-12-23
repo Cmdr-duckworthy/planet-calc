@@ -53,7 +53,7 @@ input[type=color] { width: 74px; height: 40px; padding: 2px; background: var(--l
   #toast { top: 34%; width: max-content; }
   #bar { flex-wrap: wrap; justify-content: center; gap: 8px; width: calc(100vw - 20px); }
   .group { flex: 1 0 100%; }
-  .group button, #bar > button { flex: 1; min-height: 52px; }
+  .group button, #bar > button { flex: 1 1 auto; min-height: 52px; padding: 0 8px; }
   .card { width: 158px; padding: 10px; font-size: 14px; }
   .card h2 { font-size: 18px; }
   .row { flex-direction: column; }

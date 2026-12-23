@@ -34,7 +34,7 @@ export const CITY = 1.05 // radius of a city, in world units
 // The lasting facts about one planet's ground. Everything follows from the seed.
 export class Ground {
   constructor(body) {
-    const { type, seed } = body, random = rng(seed), R = this.R = body.radius
+    const { type, seed } = body, random = rng(seed), R = this.R = body.r0 ??= body.radius // the size it was made at, so its cities stay put when it grows, shrinks or is saved
     this.type = type; this.seed = seed & 0xffff; this.solid = TYPES[type].solid; this.cities = []
     this.amp = Math.min(0.09 * R, 0.4)
     if (!this.solid) return
@@ -99,7 +99,7 @@ const airMaterial = color => new THREE.ShaderMaterial({ // a thin rim of air, br
 const FAR = 12
 export class PlanetView {
   constructor(body, scene) {
-    this.body = body; this.scene = scene; this.ground = new Ground(body); this.r0 = body.radius
+    this.body = body; this.scene = scene; this.ground = new Ground(body); this.r0 = body.r0
     this.group = new THREE.Group(); this.group.matrixAutoUpdate = false; scene.add(this.group)
     this.spin = body.seed % 628 / 100
     this.material = body.type === 'star' ? new THREE.MeshBasicMaterial({ vertexColors: true }) : toon({ emissive: '#ff6a2b', emissiveIntensity: 0 })

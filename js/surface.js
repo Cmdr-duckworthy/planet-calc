@@ -2,6 +2,7 @@
 // A city works in its own flat x, z coordinates, which `spot` wraps onto the round planet.
 import * as THREE from '../vendor/three.module.min.js'
 import { rng, toon, mix } from './planet.js'
+import { sfx } from './sound.js'
 
 const PITCH = 0.25, SLAB = 0.088, WALK = 0.078, LANE = 0.017 // block spacing, half a block, footpath, how far a car keeps to its side
 const GRAVITY = 0.7, TAU = Math.PI * 2
@@ -175,6 +176,7 @@ class City {
     const [x, z] = this.flat(a.p), inside = Math.hypot(x, z) < this.info.size, floor = this.R + (inside ? this.info.h + 0.005 + this.roof(x, z) : g.height(up))
     if (a.p.length() > floor) return
     a.p.setLength(floor); const down = a.v.dot(up)
+    if (down < -0.12) sfx.thud(Math.min(1, -down))
     a.v.addScaledVector(up, -down * 1.4).multiplyScalar(0.6); a.turn.multiplyScalar(0.55)
     if (a.v.length() < 0.09) { a.v.set(0, 0, 0); a.turn.set(0, 0, 0); a.rest += dt; if (a.rest > 0.9) { a.rest = 0; a.mode = 'home' } }
   }
