@@ -1,1 +1,28 @@
-# planet-calc
+# Planet Calc
+
+A 3D gravity sandbox for the browser. Launch planets, watch them orbit, crash and tear each other apart, then zoom down to their cities and pick up the people, cars and planes. Works with a mouse and keyboard or on a phone.
+
+Play it at https://cmdr-duckworthy.github.io/planet-calc/
+
+## Controls
+
+| | PC | Phone |
+| --- | --- | --- |
+| Look around | Drag | Drag with one finger |
+| Zoom | Scroll, or + and - | Pinch |
+| Choose a planet | Click it | Tap it |
+| Move and turn on the ground | WASD or arrows, Q and E | Drag, twist with two fingers |
+| Pick up and throw | Drag a person, car or plane and flick | The same with a finger |
+| New planet | N, then click for an orbit or drag to launch | New planet, then tap or drag |
+| Pause, delete, back out | Space, Delete, Esc | Buttons |
+
+## Running it
+
+There is nothing to build. `npm start` serves the folder at http://localhost:8080 and `npm test` checks the physics.
+
+- `js/physics.js`: gravity, collisions and tidal breakup
+- `js/planet.js`: planet shapes, colours and ground height
+- `js/surface.js`: cities, people, cars and planes
+- `js/main.js`: camera, input, menus and drawing
+
+`src/` holds the older Python version.
