@@ -1,6 +1,6 @@
 // Shapes and colours of planets seen from space, and the ground height that the surface code shares.
 import * as THREE from '../vendor/three.module.min.js'
-import { TYPES } from './physics.js'
+import { TYPES, comfort } from './physics.js'
 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 export const mix = (a, b, t) => a + (b - a) * t
@@ -24,6 +24,17 @@ function noise(x, y, z, s) {
 function fbm(d, scale, s) { let sum = 0, a = 0.5; for (let o = 0; o < 4; o++) { sum += a * noise(d.x * scale + 50, d.y * scale + 50, d.z * scale + 50, s + o); a /= 2; scale *= 2.1 } return sum / 0.9375 }
 
 // Three light steps instead of a smooth falloff
+// Paints burnt patches. A scar is [x, y, z, radius], the first three a direction
+export function scorch(g, scars, R) {
+  if (!scars.length) return
+  const p = g.attributes.position, c = g.attributes.color, mid = new THREE.Vector3(), q = new THREE.Vector3(), cos = scars.map(s => Math.cos(Math.min(3, s[3] / R)))
+  for (let i = 0; i < p.count; i += 3) {
+    mid.set(0, 0, 0); for (let k = 0; k < 3; k++) mid.add(q.fromBufferAttribute(p, i + k)); mid.normalize()
+    if (scars.some((s, j) => mid.x * s[0] + mid.y * s[1] + mid.z * s[2] > cos[j])) for (let k = 0; k < 3; k++) c.setXYZ(i + k, 0.065 + mid.x * 0.01, 0.05, 0.05)
+  }
+  c.needsUpdate = true
+}
+
 const steps = new THREE.DataTexture(new Uint8Array([70, 150, 215, 255]), 4, 1, THREE.RedFormat); steps.needsUpdate = true
 export const toon = o => new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: steps, ...o })
 
@@ -67,7 +78,8 @@ export function planetGeometry(body, ground, detail) {
     v.forEach((q, k) => { q.fromBufferAttribute(p, i + k).normalize(); mid.add(q); const e = ground.height(q); h = Math.max(h, e); q.multiplyScalar(ground.R + e); p.setXYZ(i + k, q.x, q.y, q.z) })
     mid.normalize()
     const n = noise(mid.x * 9 + 9, mid.y * 9 + 9, mid.z * 9 + 9, ground.seed), high = h / ground.amp
-    if (body.type === 'gas') { const band = Math.sin(mid.y * 11 + fbm(mid, 2.5, ground.seed) * 3.4); c.copy(base).getHSL(hsl); c.setHSL(hsl.h + band * 0.025, hsl.s, Math.min(0.92, hsl.l + (band > 0.45 ? 0.1 : band > -0.3 ? 0 : -0.13))) }
+    if (body.type === 'hole') c.set('#000000')
+    else if (body.type === 'gas') { const band = Math.sin(mid.y * 11 + fbm(mid, 2.5, ground.seed) * 3.4); c.copy(base).getHSL(hsl); c.setHSL(hsl.h + band * 0.025, hsl.s, Math.min(0.92, hsl.l + (band > 0.45 ? 0.1 : band > -0.3 ? 0 : -0.13))) }
     else if (body.type === 'star') c.copy(base).lerp(fbm(mid, 5, ground.seed) > 0.5 ? white : new THREE.Color('#ff8a3d'), 0.3)
     else if (ground.cities.some(o => mid.angleTo(o.c) * ground.R < o.size * 1.02)) c.copy(pave)
     else if (h <= ground.amp * 0.015) { c.copy(sea); c.offsetHSL(0, 0, (n - 0.5) * 0.05) }
@@ -79,7 +91,7 @@ export function planetGeometry(body, ground, detail) {
     }
     for (let k = 0; k < 3; k++) c.toArray(color, (i + k) * 3)
   }
-  g.setAttribute('color', new THREE.BufferAttribute(color, 3)); g.deleteAttribute('uv'); g.computeVertexNormals()
+  g.setAttribute('color', new THREE.BufferAttribute(color, 3)); g.deleteAttribute('uv'); g.computeVertexNormals(); scorch(g, body.scars, ground.R)
   return g
 }
 
@@ -96,18 +108,35 @@ const airMaterial = color => new THREE.ShaderMaterial({ // a thin rim of air, br
   fragmentShader: 'uniform vec3 color,sun;uniform float fade;varying vec3 n,w;void main(){float e=clamp(dot(normalize(n),normalize(w))*2.6,0.,1.);gl_FragColor=vec4(color,e*e*fade*(.25+.75*smoothstep(-.3,.5,dot(normalize(n),sun))));}',
 })
 
+// Frost and drought are mixed in by the shader, so the ground need not be rebuilt as the climate shifts
+const weathered = (m, w) => { m.onBeforeCompile = s => {
+  Object.assign(s.uniforms, w)
+  s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float ice,dry;').replace('#include <color_fragment>', `#include <color_fragment>
+  { vec3 c=diffuseColor.rgb;float l=dot(c,vec3(.3,.6,.1)),sea=step(c.r*1.6,c.b),burnt=step(l,.075);
+    c=mix(c,mix(vec3(.72,.82,.84)*(.75+l*.5),vec3(.35,.62,.74),sea),ice*(1.-burnt*.6));
+    diffuseColor.rgb=mix(c,mix(vec3(.62,.36,.17)*(.5+l*1.3),vec3(.42,.27,.17),sea),dry*(1.-burnt)); }`)
+} }
+
 const FAR = 12
 export class PlanetView {
   constructor(body, scene) {
     this.body = body; this.scene = scene; this.ground = new Ground(body); this.r0 = body.r0
     this.group = new THREE.Group(); this.group.matrixAutoUpdate = false; scene.add(this.group)
     this.spin = body.seed % 628 / 100
-    this.material = body.type === 'star' ? new THREE.MeshBasicMaterial({ vertexColors: true }) : toon({ emissive: '#ff6a2b', emissiveIntensity: 0 })
-    this.far = new THREE.Mesh(planetGeometry(body, this.ground, body.type === 'star' ? 8 : FAR), this.material); this.group.add(this.far)
+    this.material = body.type === 'star' || body.type === 'hole' ? new THREE.MeshBasicMaterial({ vertexColors: true }) : toon({ emissive: '#ff6a2b', emissiveIntensity: 0 })
+    this.weather = { ice: { value: 0 }, dry: { value: 0 } }; if (this.ground.solid) weathered(this.material, this.weather)
+    this.far = new THREE.Mesh(planetGeometry(body, this.ground, this.ground.solid || body.type === 'gas' ? FAR : 8), this.material); this.group.add(this.far)
     this.near = null
     if (body.type === 'star') { this.glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap, color: '#ffb35c', blending: THREE.AdditiveBlending, depthWrite: false })); scene.add(this.glow) }
-    else if (body.radius > 0.9) { this.air = new THREE.Mesh(new THREE.IcosahedronGeometry(this.r0 * 1.07, 6), airMaterial(AIR[body.type])); this.group.add(this.air) }
+    else if (body.type === 'hole') {
+      this.glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap, color: '#5fd6d0', blending: THREE.AdditiveBlending, depthWrite: false })); scene.add(this.glow)
+      const g = new THREE.RingGeometry(1.5, 3.6, 48, 5), p = g.attributes.position, c = [], hot = new THREE.Color('#fff0c9'), cool = new THREE.Color('#c23f2c'), k = new THREE.Color()
+      for (let i = 0; i < p.count; i++) { k.copy(hot).lerp(cool, (Math.hypot(p.getX(i), p.getY(i)) - 1.5) / 1.6 + Math.sin(i * 7) * 0.12); c.push(k.r, k.g, k.b) }
+      g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); g.scale(this.r0, this.r0, this.r0).rotateX(-1.25)
+      this.air = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })); this.group.add(this.air)
+    } else if (body.radius > 0.9) { this.air = new THREE.Mesh(new THREE.IcosahedronGeometry(this.r0 * 1.07, 6), airMaterial(AIR[body.type])); this.group.add(this.air) }
   }
+  scar(s) { for (const m of [this.far, this.near]) if (m) scorch(m.geometry, [s], this.r0) }
   // Fine ground for the planet you are visiting
   detail(on) {
     if (on === !!this.near || !this.ground.solid) return
@@ -121,8 +150,9 @@ export class PlanetView {
     M.makeRotationY(this.spin)
     if (k > 1.001) { Q.setFromUnitVectors(Z, V.set(b.tx, b.ty, b.tz)); A.makeRotationFromQuaternion(Q); B.copy(A).transpose(); M.premultiply(B).premultiply(C.makeScale(s * w, s * w, s * k)).premultiply(A) } else M.premultiply(C.makeScale(s, s, s))
     this.group.matrix.copy(M).setPosition(b.x, b.y, b.z); this.group.matrixWorldNeedsUpdate = true
-    if (this.glow) { this.glow.position.set(b.x, b.y, b.z); this.glow.scale.setScalar(b.radius * 5) } else this.material.emissiveIntensity = b.heat * 0.9
-    if (this.air) { this.air.material.uniforms.fade.value = fade; this.air.visible = fade > 0.01; this.air.material.uniforms.sun.value.copy(sun).sub(V.set(b.x, b.y, b.z)).normalize() }
+    if (this.glow) { this.glow.position.set(b.x, b.y, b.z); this.glow.scale.setScalar(b.radius * (b.type === 'hole' ? 9 : 5)) } else this.material.emissiveIntensity = b.heat * 0.9
+    if (this.ground.solid) { const x = comfort(b); this.weather.ice.value = smooth(-0.6, -1.3, x); this.weather.dry.value = smooth(0.6, 1.3, x) }
+    if (this.air && b.type !== 'hole') { this.air.material.uniforms.fade.value = fade; this.air.visible = fade > 0.01; this.air.material.uniforms.sun.value.copy(sun).sub(V.set(b.x, b.y, b.z)).normalize() }
   }
   dispose() {
     this.group.removeFromParent(); this.glow?.removeFromParent(); this.glow?.material.dispose()

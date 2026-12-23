@@ -35,6 +35,15 @@ dl div { display: flex; justify-content: space-between; }
 dd { margin: 0; }
 dd, output { font: bold 15px/1.5 "Trebuchet MS", Verdana, sans-serif; }
 .row { display: flex; gap: 8px; }
+#goals { margin: 0 0 12px; padding: 0; list-style: none; font: 14px/1.35 "Trebuchet MS", Verdana, sans-serif; }
+#goals li { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+#goals b { flex: none; opacity: .7; }
+#goals .done b { color: var(--sun); opacity: 1; }
+#menu { width: 320px; max-height: calc(100vh - 110px); max-height: calc(100dvh - 110px); overflow: auto; }
+#tools .types { grid-template-columns: 1fr; }
+#toolsDone { width: 100%; margin-top: 6px; }
+#stick { position: absolute; width: 96px; height: 96px; margin: -48px; border: 3px solid var(--cream); border-radius: 50%; opacity: .6; pointer-events: none; }
+#stick::after { content: ""; position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px; background: var(--cream); border-radius: 50%; transform: translate(var(--x, 0), var(--y, 0)); }
 .row .main { flex: 1; }
 #maker label { display: block; margin-top: 10px; }
 #maker output { float: right; color: var(--sun); }
@@ -58,7 +67,10 @@ input[type=color] { width: 74px; height: 40px; padding: 2px; background: var(--l
   .card h2 { font-size: 18px; }
   .row { flex-direction: column; }
   .row .main { flex: none; }
-  #maker { top: auto; right: 10px; left: 10px; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 124px); width: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; }
+  .sheet, #menu { top: auto; right: 10px; left: 10px; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 124px); width: auto; max-height: calc(100dvh - 260px); }
+  #tools .types { grid-template-columns: repeat(3, 1fr); }
+  #menu .types { grid-template-columns: repeat(4, 1fr); }
+  #maker { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; }
   #maker .types { grid-column: 1 / -1; grid-template-columns: repeat(3, 1fr); }
   #maker label { margin: 4px 0 0; }
 }

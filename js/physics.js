@@ -8,6 +8,7 @@ export const TYPES = {
   lava: { label: 'Lava', density: 1.1, color: '#6b4a4f', solid: true },
   gas: { label: 'Gas giant', density: 0.34, color: '#e8b796', solid: false },
   star: { label: 'Star', density: 1.46, color: '#ffd166', solid: false },
+  hole: { label: 'Black hole', density: 320, color: '#000000', solid: false },
 }
 export const DT = 1 / 60
 const MAX_BODIES = 60, LOST = 3000, DEBRIS_LIFE = 90
@@ -32,6 +33,7 @@ export function makeBody(o) {
     color: o.color ?? TYPES[type].color, name: o.name ?? NAMES[(id - 1) % NAMES.length] + (id > NAMES.length ? ' ' + Math.ceil(id / NAMES.length) : ''),
     seed: o.seed ?? (Math.random() * 1e9) | 0,
     heat: o.heat ?? 0, age: 0, clan: o.clan ?? 0, tide: 0, tx: 0, ty: 0, tz: 1, shed: 0,
+    temp: o.temp, life: o.life ?? 0.6, scars: o.scars ?? [], mine: !!o.mine, rock: !!o.rock,
   }
 }
 
@@ -75,7 +77,7 @@ function addDebris(w, src, mass, n, place) {
 
 function merge(w, big, small, v) {
   const m = big.mass + small.mass, a = small.mass / m, escape = Math.sqrt(2 * m / (big.radius + small.radius))
-  const ejecta = big.type === 'star' ? 0 : small.mass * Math.min(0.5, 0.06 + 0.12 * v / escape)
+  const ejecta = big.type === 'star' || big.type === 'hole' ? 0 : small.mass * Math.min(0.5, 0.06 + 0.12 * v / escape)
   const nx = (small.x - big.x), ny = (small.y - big.y), nz = (small.z - big.z), d = Math.hypot(nx, ny, nz) || 1
   const hit = { x: big.x + nx / d * big.radius, y: big.y + ny / d * big.radius, z: big.z + nz / d * big.radius }
   for (const k of ['x', 'y', 'z']) {
@@ -83,7 +85,7 @@ function merge(w, big, small, v) {
     big['v' + k] += (small['v' + k] - big['v' + k]) * a
   }
   const kept = m - ejecta, oldR = big.radius
-  big.density = m / (big.radius ** 3 + small.radius ** 3)
+  if (big.type !== 'hole') big.density = m / (big.radius ** 3 + small.radius ** 3)
   setMass(big, kept); big.peak = Math.max(big.peak, kept)
   big.heat = Math.min(1, big.heat + 3 * small.mass / m)
   if (ejecta) addDebris(w, small, ejecta, Math.ceil(8 + 30 * Math.min(1, small.radius / 4)), () => {
@@ -121,9 +123,9 @@ function collide(w) {
     const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z
     if (dx * dx + dy * dy + dz * dz > reach * reach) continue
     if (a.clan && a.clan === b.clan && a.age < 2) continue // pieces of one planet need a moment to get clear
-    const [big, small] = a.mass >= b.mass ? [a, b] : [b, a]
+    const [big, small] = (a.type === 'hole') !== (b.type === 'hole') ? (a.type === 'hole' ? [a, b] : [b, a]) : a.mass >= b.mass ? [a, b] : [b, a] // nothing swallows a black hole
     const v = Math.hypot(a.vx - b.vx, a.vy - b.vy, a.vz - b.vz), escape = Math.sqrt(2 * (a.mass + b.mass) / reach)
-    if (big.type === 'star' || v < 1.25 * escape || small.mass < 0.12 * big.mass) merge(w, big, small, v)
+    if (big.type === 'star' || big.type === 'hole' || v < 1.25 * escape || small.mass < 0.12 * big.mass) merge(w, big, small, v)
     else {
       w.events.push({ kind: 'shatter', big, small, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2, size: big.radius })
       // both leave with the shared velocity plus a share of the impact
@@ -140,10 +142,10 @@ export const rocheLimit = (big, small) => 1.9 * small.radius * Math.cbrt(big.mas
 
 function tides(w, h) {
   for (const s of [...w.bodies]) {
-    if (s.dead) continue
+    if (s.dead || s.rock || s.type === 'hole') continue
     let worst = 0, by = null
     for (const b of w.bodies) {
-      if (b === s || b.mass < 1.5 * s.mass) continue
+      if (b === s || b.type !== 'hole' && b.mass < 1.5 * s.mass) continue
       const t = rocheLimit(b, s) / Math.hypot(b.x - s.x, b.y - s.y, b.z - s.z)
       if (t > worst) { worst = t; by = b }
     }
@@ -151,7 +153,7 @@ function tides(w, h) {
     if (!by) continue
     const d = Math.hypot(by.x - s.x, by.y - s.y, by.z - s.z)
     s.tx = (by.x - s.x) / d; s.ty = (by.y - s.y) / d; s.tz = (by.z - s.z) / d
-    if (worst < 1 || s.type === 'star' || (s.clan && s.age < 2)) { s.torn = false; continue }
+    if (worst < 1 || s.type === 'star' && by.type !== 'hole' || (s.clan && s.age < 2)) { s.torn = false; continue }
     if (!s.torn) { s.torn = true; w.events.push({ kind: 'tide', big: by, small: s, x: s.x, y: s.y, z: s.z, size: s.radius }) }
     s.heat = Math.min(0.7, s.heat + h * 0.5)
     s.shed += s.mass * Math.min(0.9, 0.3 * worst ** 3) * h
@@ -191,6 +193,24 @@ function moveDebris(w, h) {
   w.debris = out
 }
 
+// How hard the stars shine on a body. 1 is what the starter system's living planet gets.
+export const sunshine = (w, b) => w.bodies.reduce((t, s) => s.type === 'star' && s !== b ? t + s.mass / 12000 * (265 / Math.max(s.radius, Math.hypot(s.x - b.x, s.y - b.y, s.z - b.z))) ** 2 : t, 0)
+const COMFORT = { terra: 1, desert: 2.7, ice: 0.4, lava: 8 } // what the people of each kind of world are used to
+// Below -1 a world is too cold for its people and above 1 too hot
+export const comfort = b => TYPES[b.type].solid ? Math.log(Math.max(1e-4, b.temp ?? 1) / COMFORT[b.type]) / Math.log(3) : 0
+function climate(w, h) {
+  for (const b of w.bodies) {
+    if (!TYPES[b.type].solid) continue
+    const now = sunshine(w, b); b.temp = b.temp === undefined ? now : Math.exp(Math.log(b.temp + 1e-3) + Math.log((now + 1e-3) / (b.temp + 1e-3)) * Math.min(1, h / 8)) - 1e-3
+    const was = b.life; b.life = Math.min(1, Math.max(0, b.life + (Math.abs(comfort(b)) < 1 ? 0.012 : -0.05) * h))
+    if (was > 0 && b.life === 0) { b.died = true; w.events.push({ kind: 'died', small: b }) }
+    if (b.died && b.life > 0.4) { b.died = false; w.events.push({ kind: 'revived', small: b }) }
+  }
+}
+
+// The laser got through
+export function cut(w, b) { w.events.push({ kind: 'cut', small: b, x: b.x, y: b.y, z: b.z, size: b.radius }); shatter(w, b, Math.sqrt(2 * b.mass / b.radius) * 0.8) }
+
 export function step(w, h = DT) {
   if (w.count !== w.bodies.length) { accelerate(w.bodies); w.count = w.bodies.length }
   leapfrog(w.bodies, h)
@@ -198,20 +218,21 @@ export function step(w, h = DT) {
     b.age += h; b.heat = Math.max(0, b.heat - h * 0.05)
     if (Math.hypot(b.x, b.y, b.z) > LOST) { remove(w, b); w.events.push({ kind: 'lost', small: b }) }
   }
-  collide(w); tides(w, h); moveDebris(w, h)
+  collide(w); tides(w, h); moveDebris(w, h); climate(w, h)
   w.count = -1 // masses may have changed, so work out the pull again next step
   w.time += h
 }
 
 // Saving. Debris is left out: it lasts a minute and a half at most.
-const KEPT = ['mass', 'radius', 'density', 'peak', 'x', 'y', 'z', 'vx', 'vy', 'vz', 'seed', 'heat', 'age', 'clan', 'r0']
-export const save = w => JSON.stringify({ v: 1, bodies: w.bodies.map(b => Object.fromEntries(['type', 'name', 'color', ...KEPT].map(k => [k, b[k]]))) })
+const KEPT = ['mass', 'radius', 'density', 'peak', 'x', 'y', 'z', 'vx', 'vy', 'vz', 'seed', 'heat', 'age', 'clan', 'r0', 'temp', 'life']
+const NEW = ['r0', 'temp', 'life'] // older saves may lack these
+export const save = w => JSON.stringify({ v: 1, bodies: w.bodies.map(b => Object.fromEntries(['type', 'name', 'color', 'mine', 'scars', ...KEPT].map(k => [k, b[k]]))) })
 // Puts a saved system into the world. Returns false, and changes nothing, if the text is not one.
 export function load(w, text) {
   let list; try { const o = JSON.parse(text); list = o?.v === 1 && o.bodies } catch { return false }
-  const good = b => b && Object.hasOwn(TYPES, b.type) && typeof b.name === 'string' && /^#[0-9a-f]{6}$/i.test(b.color) && KEPT.every(k => Number.isFinite(b[k]) || k === 'r0' && b[k] === undefined) && b.mass > 0 && b.radius > 0 && b.density > 0 && !(b.r0 <= 0)
+  const good = b => b && Object.hasOwn(TYPES, b.type) && typeof b.name === 'string' && /^#[0-9a-f]{6}$/i.test(b.color) && KEPT.every(k => Number.isFinite(b[k]) || NEW.includes(k) && b[k] === undefined) && (b.scars === undefined || Array.isArray(b.scars) && b.scars.length <= 60 && b.scars.every(s => Array.isArray(s) && s.length === 4 && s.every(Number.isFinite))) && b.name.length <= 40 && b.mass > 0 && b.radius > 0 && b.density > 0 && !(b.r0 <= 0)
   if (!Array.isArray(list) || list.length > MAX_BODIES || !list.every(good)) return false
-  w.bodies = list.map(b => Object.assign(makeBody(b), Object.fromEntries(KEPT.map(k => [k, b[k]])))); w.debris = []; w.events.length = 0
+  w.bodies = list.map(b => Object.assign(makeBody(b), Object.fromEntries(KEPT.filter(k => b[k] !== undefined).map(k => [k, b[k]])))); w.debris = []; w.events.length = 0
   return true
 }
 
@@ -254,7 +275,7 @@ export function starterSystem(w) {
   add({ type: 'ice', radius: 1.2, mass: 2.4, color: '#d9d4c7' }, 8.8, 1, home)
   const giant = add({ type: 'gas', radius: 7.5 }, 520, a + 5.4)
   add({ type: 'ice', radius: 1.6 }, 18, 2, giant)
-  add({ type: 'desert', radius: 1.3, color: '#d98e73' }, 27, 4.5, giant)
+  add({ type: 'ice', radius: 1.3, color: '#d98e73' }, 27, 4.5, giant)
   // stop the whole system from drifting
   const m = w.bodies.reduce((t, b) => t + b.mass, 0)
   for (const k of ['vx', 'vy', 'vz']) { const c = w.bodies.reduce((t, b) => t + b[k] * b.mass, 0) / m; for (const b of w.bodies) b[k] -= c }

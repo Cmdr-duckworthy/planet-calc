@@ -24,11 +24,13 @@
     <div><dt>Mass</dt><dd id="mass"></dd></div>
     <div><dt>Size</dt><dd id="size"></dd></div>
     <div><dt>Speed</dt><dd id="speed"></dd></div>
+    <div><dt>Climate</dt><dd id="climate"></dd></div>
+    <div><dt>Cities</dt><dd id="cities"></dd></div>
   </dl>
   <div class="row"><button id="visit" class="main">Land here</button><button id="delete">Delete</button></div>
 </section>
 
-<form id="maker" class="card" hidden aria-label="New planet">
+<form id="maker" class="card sheet" hidden aria-label="New planet">
   <div class="types" id="types" role="radiogroup" aria-label="Type"></div>
   <label>Size <output id="sizeOut"></output><input id="sizeIn" type="range" min="0.8" max="14" step="0.1"></label>
   <label>Mass <output id="massOut"></output><input id="massIn" type="range" min="-0.5" max="4.4" step="0.01"></label>
@@ -36,14 +38,32 @@
   <button type="button" id="done">Done</button>
 </form>
 
+<section id="tools" class="card sheet" hidden aria-label="Disasters">
+  <div class="types" role="radiogroup" aria-label="Disaster">
+    <button data-tool="asteroid" role="radio">Asteroid</button><button data-tool="hole" role="radio">Black hole</button><button data-tool="laser" role="radio">Laser</button>
+  </div>
+  <button id="toolsDone">Done</button>
+</section>
+
+<section id="menu" class="card sheet" hidden aria-label="Menu">
+  <h2>Challenges</h2>
+  <ol id="goals"></ol>
+  <div class="types"><button id="share">Share</button><button id="reset">Reset</button><button id="sound">Sound on</button><button id="menuDone">Close</button></div>
+</section>
+
+<div id="stick" hidden></div>
+
 <nav id="bar" aria-label="Controls">
   <div class="group" role="group" aria-label="Time">
     <button data-speed="0">Pause</button><button data-speed="0.25">Slow</button><button data-speed="1">Play</button><button data-speed="6">Fast</button>
   </div>
   <button id="new" class="main">New planet</button>
-  <button id="space" hidden>Back to space</button>
-  <button id="reset">Reset</button>
-  <button id="sound">Sound on</button>
+  <button id="space" class="main" hidden>Back to space</button>
+  <button id="disasters">Disasters</button>
+  <button id="more">Menu</button>
+  <button id="up" hidden>Up</button>
+  <button id="down" hidden>Down</button>
+  <button id="out" class="main" hidden>Let go</button>
 </nav>
 <footer id="legal"><a href="privacy.html">Privacy</a> <a href="terms.html">Terms</a></footer>
 <noscript>This game needs JavaScript.</noscript>
